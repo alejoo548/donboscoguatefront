@@ -1,0 +1,170 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Header from "../components/Header";
+import Stats from "../components/Stats";
+import Carousel from "../components/Carousel";
+import Pilares from "../components/Pilares";
+import DynamicSections from "../components/DynamicSections";
+import Footer from "../components/Footer";
+import { fetchQuienesSomosNavItems, fetchNivelesAcademicosNavItems, fetchDocentesNavItems, fetchInstalacionesNavItems } from "../lib/strapi";
+import { safeNormalizeSections, processGlobalData } from "../lib/sections";
+
+const strapiUrl = import.meta.env.STRAPI_URL;
+const strapiToken = import.meta.env.STRAPI_API_TOKEN;
+
+const toAbsoluteMediaUrl = (url?: string) => {
+  if (!url) return undefined;
+  if (url.startsWith("http://") || url.startsWith("https://")) return url;
+  if (!strapiUrl) return url;
+  return `${strapiUrl.replace(/\/$/, "")}${url}`;
+};
+
+const getMediaUrl = (media: any) => {
+  const candidate =
+    media?.url ??
+    media?.data?.attributes?.url ??
+    media?.data?.url ??
+    media?.formats?.large?.url ??
+    media?.formats?.medium?.url ??
+    media?.formats?.small?.url ??
+    media?.formats?.thumbnail?.url;
+
+  return toAbsoluteMediaUrl(candidate);
+};
+
+async function fetchStrapi(endpoint: string) {
+  if (!strapiUrl) return {};
+  try {
+    const response = await fetch(`${strapiUrl.replace(/\/$/, "")}${endpoint}`, {
+      headers: strapiToken
+        ? { Authorization: `Bearer ${strapiToken}` }
+        : undefined,
+    });
+    if (response.ok) {
+      const payload = await response.json();
+      return payload?.data?.attributes ?? payload?.data ?? {};
+    }
+  } catch {}
+  return {};
+}
+
+let globalData: any = {};
+let inicioData: any = {};
+
+if (strapiUrl) {
+  [globalData, inicioData] = await Promise.all([
+    fetchStrapi("/api/global?populate=*"),
+    fetchStrapi(
+      "/api/inicio?populate[carrusel_multimedia][populate]=imagen_o_video&populate[estadisticas]=*&populate[nuestros_pilares][populate]=multimedia&populate[secciones_dinamicas][on][shared.grid-tarjetas][populate][tarjetas][populate][imagen]=true&populate[secciones_dinamicas][on][inicio.seccion-personalizada][populate][multimedia]=true&populate[secciones_dinamicas][on][inicio.bloque-identidad][populate][multimedia]=true&populate[secciones_dinamicas][on][shared.informacion-centrada][populate]=*&populate[secciones_dinamicas][on][shared.lista][populate][items][populate]=*&populate[secciones_dinamicas][on][shared.items][populate]=*&populate[secciones_dinamicas][on][shared.minititulo][populate]=*",
+    ),
+  ]);
+}
+
+const getStatsData = () => {
+  const stats = inicioData?.estadisticas ?? inicioData;
+  return {
+    estudiantes: stats?.cantidad_estudiantes ?? 650,
+    profesores: stats?.cantidad_profesores ?? 30,
+    anios: stats?.anios_de_historia ?? 61,
+  };
+};
+
+// Normalizar datos de Strapi v4/v5 (pueden venir en attributes o directamente)
+const normalizeStrapiData = (data: any) => {
+  if (!data) return {};
+  // Si es un array de Strapi relations/components
+  if (Array.isArray(data)) {
+    return data.map((item: any) => {
+      const attrs = item?.attributes ?? item;
+      return attrs;
+    });
+  }
+  return data;
+};
+
+// Procesar slides del carrusel desde Strapi
+const getCarouselSlides = () => {
+  const rawSlides = normalizeStrapiData(inicioData?.carrusel_multimedia ?? []);
+  if (!Array.isArray(rawSlides) || rawSlides.length === 0) return null;
+
+  type SlideCandidate = {
+    mediaUrl: string | undefined;
+    isVideo: boolean;
+    titulo: string;
+    descripcion: string;
+    categoria: string;
+    orden: number;
+  };
+
+  return rawSlides
+    .map((item: any): SlideCandidate => {
+      const media = item?.imagen_o_video ?? item?.media ?? item?.image;
+      const mediaUrl = getMediaUrl(media);
+      const isVideo = mediaUrl ? /\.(mp4|webm|mov|ogv)$/i.test(mediaUrl) : false;
+
+      return {
+        mediaUrl,
+        isVideo,
+        titulo: item?.titulo ?? item?.title ?? "",
+        descripcion: item?.descripcion ?? item?.description ?? "",
+        categoria: item?.categoria ?? item?.category ?? '',
+        orden: item?.orden ?? item?.order ?? 0,
+      };
+    })
+    .filter((slide): slide is SlideCandidate & { mediaUrl: string } => Boolean(slide.mediaUrl))
+    .sort((a: any, b: any) => (a.orden ?? 0) - (b.orden ?? 0));
+};
+
+// Procesar pilares desde Strapi
+const getPilaresData = () => {
+  const rawPilares = normalizeStrapiData(inicioData?.nuestros_pilares ?? []);
+  if (!Array.isArray(rawPilares) || rawPilares.length === 0) return null;
+
+  return rawPilares
+    .map((item: any) => ({
+      title: item?.titulo ?? item?.title ?? "",
+      description: item?.descripcion ?? item?.description ?? "",
+      image: getMediaUrl(item?.multimedia ?? item?.media ?? item?.image),
+    }))
+    .filter((p): p is { title: string; description: string; image: string } => Boolean(p.image));
+};
+
+// Procesar secciones dinámicas usando el sistema profesional centralizado
+const getSeccionesDinamicas = () => {
+  const rawSecciones = inicioData?.secciones_dinamicas ?? [];
+  const normalized = safeNormalizeSections(rawSecciones);
+
+  if (normalized.length === 0) return null;
+
+  return normalized;
+};
+
+// Use centralized global data processing from the professional sections system
+const {
+  links,
+  socialLinks,
+  contact: contacto,
+  logo: headerLogo,
+} = processGlobalData(globalData);
+
+const quienesSomosLinks = await fetchQuienesSomosNavItems();
+const nivelesAcademicosLinks = await fetchNivelesAcademicosNavItems();
+const docentesLinks = await fetchDocentesNavItems();
+const instalacionesLinks = await fetchInstalacionesNavItems();
+---
+
+<Layout title="Colegio Don Bosco Carchá">
+  <Header client:load logoSrc={headerLogo} quienesSomosLinks={quienesSomosLinks} nivelesAcademicosLinks={nivelesAcademicosLinks} docentesLinks={docentesLinks} instalacionesLinks={instalacionesLinks} />
+  <Stats client:visible {...getStatsData()} />
+  <Carousel client:visible slides={getCarouselSlides() || []} />  
+  <Pilares client:visible pilares={getPilaresData()} />
+  <DynamicSections client:visible secciones={getSeccionesDinamicas()} />
+  <Footer
+    description={globalData?.descripcion_footer}
+    links={links}
+    phone={contacto?.phone}
+    email={contacto?.email}
+    address={contacto?.address}
+    socialLinks={socialLinks}
+  />
+</Layout>

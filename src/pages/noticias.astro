@@ -1,0 +1,388 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Header from "../components/Header";
+import Footer from "../components/Footer";
+import NewsMediaCarousel from "../components/NewsMediaCarousel";
+import {
+  fetchQuienesSomosNavItems,
+  fetchNivelesAcademicosNavItems,
+  fetchDocentesNavItems,
+  fetchInstalacionesNavItems,
+  fetchStrapiCollection,
+} from "../lib/strapi";
+import { getMediaArray } from "../lib/sections/media";
+import { processGlobalData } from "../lib/sections";
+import { sanitizeHtml } from "../lib/sanitize";
+
+interface MediaItem {
+  url: string;
+  isVideo: boolean;
+}
+
+interface Noticia {
+  id: string | number;
+  titulo: string;
+  contenido: string;
+  fecha_publicacion: string;
+  categoria: string;
+  media: MediaItem[];
+}
+
+const strapiUrl = import.meta.env.STRAPI_URL;
+const strapiToken = import.meta.env.STRAPI_API_TOKEN;
+
+// Fetch global + nav data
+let globalData: any = {};
+
+if (strapiUrl) {
+  try {
+    const globalRes = await fetch(`${strapiUrl.replace(/\/$/, '')}/api/global?populate=*`, {
+      headers: strapiToken ? { Authorization: `Bearer ${strapiToken}` } : undefined,
+    });
+    if (globalRes.ok) {
+      const payload = await globalRes.json();
+      globalData = payload?.data?.attributes ?? payload?.data ?? {};
+    }
+  } catch (e) {
+    console.warn("[Noticias] Error fetching global data");
+  }
+}
+
+const { links, socialLinks, contact, footerDescription } = processGlobalData(globalData);
+
+const quienesSomosLinks = await fetchQuienesSomosNavItems();
+const nivelesAcademicosLinks = await fetchNivelesAcademicosNavItems();
+const docentesLinks = await fetchDocentesNavItems();
+const instalacionesLinks = await fetchInstalacionesNavItems();
+
+// === ROBUST FETCH + NORMALIZATION OF NOTICIAS ===
+let noticias: Noticia[] = [];
+
+if (strapiUrl) {
+  try {
+    const raw = await fetchStrapiCollection(
+      `/api/noticias?populate[recursovisual]=true&sort[0]=fecha_publicacion:desc&pagination[pageSize]=120`
+    );
+
+    noticias = raw
+      .map((item: any) => {
+        // Support both Strapi v4 (flat) and v5 (attributes) shapes
+        const attrs = item?.attributes ?? item;
+
+        // Extract media robustly
+        const rawMedia = attrs.recursovisual ?? attrs.recursos_visuales ?? attrs.imagenes ?? attrs.media ?? null;
+        const mediaList = getMediaArray(rawMedia);
+
+        const normalizedMedia: MediaItem[] = mediaList.map((m: any) => ({
+          url: m.url,
+          isVideo: m.isVideo,
+        }));
+
+        // Category - keep original casing for display, normalize only for grouping
+        const rawCategory = (attrs.categoria ?? attrs.category ?? "General").toString().trim();
+
+        return {
+          id: item.id ?? item.documentId ?? item._id ?? Math.random(),
+          titulo: (attrs.titulo ?? attrs.title ?? "").toString().trim(),
+          contenido: (attrs.contenido ?? attrs.contenido_html ?? attrs.descripcion ?? "").toString(),
+          fecha_publicacion: attrs.fecha_publicacion ?? attrs.fecha ?? attrs.publishedAt ?? "",
+          categoria: rawCategory,
+          media: normalizedMedia,
+        };
+      })
+      .filter((n: Noticia) => n.titulo); // Only keep items with at least a title
+  } catch (err) {
+    console.error("[Noticias] Error fetching noticias from Strapi:", err);
+  }
+}
+
+// Group by normalized category
+function getDisplayCategory(raw: string): string {
+  const c = raw.toLowerCase();
+
+  if (c.includes("pastoral")) return "PASTORAL";
+  if (c.includes("académic") || c.includes("academ") || c.includes("educativ")) return "ACADÉMICAS";
+  if (c.includes("deport")) return "DEPORTES";
+  if (c.includes("cultural") || c.includes("artístic") || c.includes("artist")) return "CULTURALES";
+  if (c.includes("event")) return "EVENTOS";
+  if (c.includes("noticia")) return "NOTICIAS";
+
+  return raw.toUpperCase() || "GENERAL";
+}
+
+const grouped = new Map<string, Noticia[]>();
+
+for (const noticia of noticias) {
+  const displayCat = getDisplayCategory(noticia.categoria);
+  if (!grouped.has(displayCat)) grouped.set(displayCat, []);
+  grouped.get(displayCat)!.push(noticia);
+}
+
+// Preferred category order
+const preferredOrder = ["PASTORAL", "ACADÉMICAS", "CULTURALES", "DEPORTES", "EVENTOS", "NOTICIAS", "GENERAL"];
+const sortedCategories = Array.from(grouped.keys()).sort((a, b) => {
+  const posA = preferredOrder.indexOf(a);
+  const posB = preferredOrder.indexOf(b);
+  return (posA === -1 ? 999 : posA) - (posB === -1 ? 999 : posB);
+});
+
+function categorySlug(category: string): string {
+  return category
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+}
+
+// Format date nicely in Spanish
+function formatDate(dateStr: string): string {
+  if (!dateStr) return "";
+  try {
+    const date = new Date(dateStr);
+    return date.toLocaleDateString("es-GT", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+  } catch {
+    return dateStr;
+  }
+}
+---
+
+<Layout title="Noticias | Colegio Don Bosco Carchá">
+  <Header
+    client:load
+    quienesSomosLinks={quienesSomosLinks}
+    nivelesAcademicosLinks={nivelesAcademicosLinks}
+    docentesLinks={docentesLinks}
+    instalacionesLinks={instalacionesLinks}
+  />
+
+  <main class="bg-[#F8FAFC] min-h-screen">
+    <div class="max-w-[1280px] mx-auto px-5 md:px-8 pt-[105px] md:pt-[125px] pb-20 space-y-14">
+      
+      {sortedCategories.length > 0 ? (
+        sortedCategories.map((categoria) => {
+          const items = grouped.get(categoria)!;
+          const scrollId = `noticias-${categorySlug(categoria)}`;
+
+          return (
+            <section key={categoria}>
+              {/* Category Header - Centered (kept from previous version as it looked good) */}
+              <div class="text-center mb-8">
+                <h2 class="text-[#002366] text-[1.9rem] md:text-[2.35rem] font-extrabold tracking-[1.8px] uppercase mb-2">
+                  {categoria}
+                </h2>
+                <div class="h-[3px] w-11 bg-[#ffd700] mx-auto mb-3 rounded-full"></div>
+                <p class="text-[#64748b] text-[0.95rem]">
+                  Mantente informado sobre nuestras actividades
+                </p>
+              </div>
+
+              {/* News per Category - Responsive: Vertical on mobile, Horizontal panels on desktop */}
+              
+              {/* MOBILE: Vertical stack (clean and readable on phones) */}
+              <div class="md:hidden space-y-5">
+                {items.map((noticia) => {
+                  const formattedDate = formatDate(noticia.fecha_publicacion);
+
+                  return (
+                    <article 
+                      class="bg-white rounded-2xl shadow-[0_8px_25px_rgba(0,0,0,0.07)] overflow-hidden border border-slate-100"
+                    >
+                      {/* Media on top - full width for mobile */}
+                      <div class="relative">
+                        <NewsMediaCarousel 
+                          client:load
+                          media={noticia.media} 
+                          alt={noticia.titulo}
+                          aspect="aspect-[16/9.5]"
+                        />
+                      </div>
+
+                      {/* Text below */}
+                      <div class="p-5">
+                        {formattedDate && (
+                          <time class="text-[0.75rem] font-medium tracking-[0.5px] text-slate-500 mb-1.5 block">
+                            {formattedDate}
+                          </time>
+                        )}
+
+                        <h3 class="text-[#002366] text-[1.1rem] font-bold leading-tight mb-2.5">
+                          {noticia.titulo}
+                        </h3>
+
+                        {noticia.contenido && (
+                          <div 
+                            class="text-[0.9rem] text-slate-600 leading-[1.6] line-clamp-4"
+                            set:html={sanitizeHtml(noticia.contenido)}
+                          />
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {/* DESKTOP / TABLET: Horizontal scrolling panels (side by side cards) */}
+              <div class="hidden md:block relative max-w-full overflow-hidden">
+                <div
+                  id={scrollId}
+                  class="news-row flex gap-6 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-8 px-1"
+                  data-news-row
+                >
+                  {items.map((noticia) => {
+                    const formattedDate = formatDate(noticia.fecha_publicacion);
+
+                    return (
+                      <article 
+                        class="w-[540px] xl:w-[580px] 2xl:w-[620px] flex-shrink-0 snap-start bg-white rounded-2xl shadow-[0_10px_30px_rgba(0,0,0,0.08)] overflow-hidden border border-slate-100 flex transition-all duration-300 hover:shadow-[0_18px_45px_rgba(0,0,0,0.11)] hover:-translate-y-[1px]"
+                      >
+                        {/* Media - Left side (significantly larger) */}
+                        <div class="w-[270px] xl:w-[290px] 2xl:w-[310px] flex-shrink-0 bg-slate-100 overflow-hidden">
+                          <NewsMediaCarousel 
+                            client:load
+                            media={noticia.media} 
+                            alt={noticia.titulo}
+                            aspect="aspect-[16/10]"
+                          />
+                        </div>
+
+                        {/* Text Content - Right side (more generous) */}
+                        <div class="flex-1 p-7 flex flex-col min-w-0">
+                          {formattedDate && (
+                            <time class="text-[0.78rem] font-medium tracking-[0.4px] text-slate-500 mb-2">
+                              {formattedDate}
+                            </time>
+                          )}
+
+                          <h3 class="text-[#002366] text-[1.18rem] font-bold leading-tight mb-3.5 line-clamp-3">
+                            {noticia.titulo}
+                          </h3>
+
+                          {noticia.contenido && (
+                            <div 
+                              class="text-[0.9rem] text-slate-600 leading-[1.6] line-clamp-4 mt-auto"
+                              set:html={sanitizeHtml(noticia.contenido)}
+                            />
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {items.length > 2 && (
+                  <div class="mt-1 flex items-center justify-end gap-3">
+                    <button
+                      type="button"
+                      class="news-scroll-btn flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#002366] shadow-md ring-1 ring-slate-200 transition hover:bg-[#002366] hover:text-white"
+                      data-scroll-target={scrollId}
+                      data-scroll-direction="-1"
+                      aria-label={`Ver noticias anteriores de ${categoria}`}
+                    >
+                      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m15 18-6-6 6-6"></path>
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="news-scroll-btn flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#002366] shadow-md ring-1 ring-slate-200 transition hover:bg-[#002366] hover:text-white"
+                      data-scroll-target={scrollId}
+                      data-scroll-direction="1"
+                      aria-label={`Ver más noticias de ${categoria}`}
+                    >
+                      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m9 18 6-6-6-6"></path>
+                      </svg>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          );
+        })
+      ) : (
+        /* Empty state */
+        <div class="flex flex-col items-center justify-center py-20 text-center">
+          <div class="w-16 h-16 rounded-full bg-white shadow flex items-center justify-center mb-6">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-8 h-8 text-[#002366]/40" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v12a2 2 0 01-2 2z" />
+            </svg>
+          </div>
+          <p class="text-[#002366] text-lg font-semibold mb-1">Aún no hay noticias publicadas</p>
+          <p class="text-slate-500 text-sm max-w-xs">Las novedades aparecerán aquí tan pronto como estén disponibles.</p>
+        </div>
+      )}
+
+    </div>
+  </main>
+
+  <Footer
+    description={footerDescription}
+    links={links}
+    phone={contact.phone}
+    email={contact.email}
+    address={contact.address}
+    socialLinks={socialLinks}
+  />
+</Layout>
+
+<script>
+  const scrollButtons = document.querySelectorAll<HTMLButtonElement>(".news-scroll-btn");
+
+  scrollButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      const targetId = button.dataset.scrollTarget;
+      const direction = Number(button.dataset.scrollDirection || 1);
+      const row = targetId ? document.getElementById(targetId) : null;
+
+      if (!row) return;
+
+      row.scrollBy({
+        left: direction * Math.max(row.clientWidth * 0.82, 420),
+        behavior: "smooth",
+      });
+    });
+  });
+</script>
+
+<style>
+  .line-clamp-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .line-clamp-3 {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .news-row {
+    scrollbar-color: rgba(0, 35, 102, 0.35) rgba(226, 232, 240, 0.8);
+    scrollbar-width: thin;
+  }
+
+  .news-row::-webkit-scrollbar {
+    height: 9px;
+  }
+
+  .news-row::-webkit-scrollbar-track {
+    background: rgba(226, 232, 240, 0.8);
+    border-radius: 999px;
+  }
+
+  .news-row::-webkit-scrollbar-thumb {
+    background: rgba(0, 35, 102, 0.35);
+    border-radius: 999px;
+  }
+
+  .news-row::-webkit-scrollbar-thumb:hover {
+    background: rgba(0, 35, 102, 0.55);
+  }
+</style>

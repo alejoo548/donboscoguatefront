@@ -1,0 +1,136 @@
+---
+import Layout from '../../layouts/Layout.astro'
+import Header from '../../components/Header'
+import Footer from '../../components/Footer'
+import DynamicSections from '../../components/DynamicSections'
+import {
+  fetchStrapiCollection,
+  normalizeSecciones,
+  fetchQuienesSomosNavItems,
+  fetchNivelesAcademicosNavItems,
+  fetchDocentesNavItems,
+  fetchInstalacionesNavItems,
+  getMediaUrl,
+  softenBannerColor,
+} from '../../lib/strapi'
+import { processGlobalData } from '../../lib/sections'
+
+const slug = Astro.params.slug ?? ''
+
+const pages = await fetchStrapiCollection(
+  `/api/quienes-somos-paginas?filters[slug][$eq]=${encodeURIComponent(slug)}&populate[secciones][populate]=*&populate[banner][populate]=*`
+)
+
+const page = pages[0] ?? null
+
+if (!page) {
+  return Astro.redirect('/')
+}
+
+const titulo = page.titulo ?? page.slug
+const descripcionHero: string = page.descripcion_hero ?? ''
+let secciones: any[] = []
+try {
+  secciones = normalizeSecciones(page.secciones ?? [])
+} catch (e) {
+  console.error('[QuienesSomos] Error normalizando secciones:', e)
+  secciones = []
+}
+
+const bannerUrl = getMediaUrl(page.banner)
+const colorFondo: string = page.color_fondo_banner || '#005088'
+const activarFiltro: boolean = page.activar_filtro === true
+const tieneImagen = Boolean(bannerUrl)
+
+// Color suavizado (crema/amigable) para usar cuando hay imagen de fondo
+const softBannerColor = softenBannerColor(colorFondo)
+
+let globalData: any = {}
+
+const strapiUrl = import.meta.env.STRAPI_URL
+const strapiToken = import.meta.env.STRAPI_API_TOKEN
+
+if (strapiUrl) {
+  try {
+    const res = await fetch(
+      `${strapiUrl.replace(/\/$/, '')}/api/global?populate=*`,
+      {
+        headers: strapiToken
+          ? { Authorization: `Bearer ${strapiToken}` }
+          : undefined,
+      },
+    )
+    if (res.ok) {
+      const payload = await res.json()
+      globalData = payload?.data?.attributes ?? payload?.data ?? {}
+    }
+  } catch {}
+}
+
+// Using processGlobalData from the professional sections system
+const { links, socialLinks, contact: contacto } = processGlobalData(globalData)
+
+// Old manual global data processing removed - now using processGlobalData() from sections system
+
+const quienesSomosLinks = await fetchQuienesSomosNavItems()
+const nivelesAcademicosLinks = await fetchNivelesAcademicosNavItems()
+const docentesLinks = await fetchDocentesNavItems()
+const instalacionesLinks = await fetchInstalacionesNavItems()
+---
+
+<Layout title={`${titulo} | Colegio Don Bosco Carchá`}>
+  <Header client:load quienesSomosLinks={quienesSomosLinks} nivelesAcademicosLinks={nivelesAcademicosLinks} docentesLinks={docentesLinks} instalacionesLinks={instalacionesLinks} />
+
+  <main class="bg-white min-h-screen">
+    <section
+      class="mt-[90px] md:mt-[114px] h-[50vh] md:h-[55vh] relative flex items-center justify-center overflow-hidden"
+      style={!tieneImagen ? `background-color: ${colorFondo}` : undefined}
+    >
+      {
+        tieneImagen && (
+          <div
+            class="absolute inset-0 bg-cover bg-center bg-no-repeat"
+            style={`background-image: url('${bannerUrl}'); background-attachment: fixed;`}
+          ></div>
+        )
+      }
+
+      {
+        tieneImagen && activarFiltro && (
+          <div
+            class="absolute inset-0"
+            style={`background-color: ${softBannerColor}; opacity: 0.34;`}
+          ></div>
+        )
+      }
+
+      {
+        tieneImagen && !activarFiltro && (
+          <div class="absolute inset-0 bg-black/30"></div>
+        )
+      }
+
+      <div class="relative z-10 text-center text-white px-6">
+        <h1 class="text-[2.5rem] md:text-[4rem] font-bold leading-tight drop-shadow-lg">
+          {titulo}
+        </h1>
+        {descripcionHero && (
+          <p class="text-[1.1rem] md:text-[1.3rem] font-light tracking-wide opacity-90 max-w-[800px] mx-auto mt-4 drop-shadow break-words hyphens-auto whitespace-normal min-w-0">
+            {descripcionHero}
+          </p>
+        )}
+      </div>
+    </section>
+
+    <DynamicSections client:visible secciones={secciones} />
+  </main>
+
+  <Footer
+    description={globalData?.descripcion_footer}
+    links={links}
+    phone={contacto?.phone}
+    email={contacto?.email}
+    address={contacto?.address}
+    socialLinks={socialLinks}
+  />
+</Layout>

@@ -1,0 +1,267 @@
+---
+import Layout from '../layouts/Layout.astro'
+import Header from '../components/Header'
+import Footer from '../components/Footer'
+import { whoWeArePageMap } from '../lib/quienes-somos'
+import { fetchQuienesSomosNavItems, fetchNivelesAcademicosNavItems, fetchDocentesNavItems, fetchInstalacionesNavItems } from '../lib/strapi'
+import { processGlobalData } from '../lib/sections'
+
+const strapiUrl = import.meta.env.STRAPI_URL
+const strapiToken = import.meta.env.STRAPI_API_TOKEN
+
+async function fetchStrapi(endpoint: string) {
+  if (!strapiUrl) return {}
+  try {
+    const response = await fetch(`${strapiUrl.replace(/\/$/, '')}${endpoint}`, {
+      headers: strapiToken ? { Authorization: `Bearer ${strapiToken}` } : undefined,
+    })
+
+    if (response.ok) {
+      const payload = await response.json()
+      return payload?.data?.attributes ?? payload?.data ?? {}
+    }
+  } catch {}
+
+  return {}
+}
+
+const slug = Astro.params.slug ?? ''
+const page = whoWeArePageMap.get(slug)
+
+if (!page) {
+  return Astro.redirect('/')
+}
+
+const themeGradient = page.themeGradient || 'rgba(0, 71, 171, 0.85), rgba(0, 71, 171, 0.85)'
+const themeColor = page.themeColor || '#0047ab'
+const themeBadgeText = page.themeBadgeText || 'text-primary'
+
+let globalData: any = {}
+if (strapiUrl) {
+  globalData = await fetchStrapi('/api/global?populate=*')
+}
+
+const { links, socialLinks, contact: contacto } = processGlobalData(globalData)
+
+const quienesSomosLinks = await fetchQuienesSomosNavItems()
+const nivelesAcademicosLinks = await fetchNivelesAcademicosNavItems()
+const docentesLinks = await fetchDocentesNavItems()
+const instalacionesLinks = await fetchInstalacionesNavItems()
+---
+
+<Layout title={`${page.heroTitle} | Colegio Don Bosco Carchá`}>
+  <Header client:load quienesSomosLinks={quienesSomosLinks} nivelesAcademicosLinks={nivelesAcademicosLinks} docentesLinks={docentesLinks} instalacionesLinks={instalacionesLinks} />
+
+  <main class="bg-white min-h-screen">
+    <!-- Hero Section -->
+    <section 
+      class="mt-[90px] md:mt-[114px] h-[50vh] md:h-[55vh] relative flex items-center justify-center overflow-hidden bg-fixed bg-cover bg-center"
+      style={`background-image: linear-gradient(135deg, ${themeGradient}), url('${page.heroImage || '/images/3-2.webp'}');`}
+    >
+      <div class="relative z-10 text-center text-white px-6">
+        <h1 class="text-[2.5rem] md:text-[4rem] font-bold leading-tight drop-shadow-md mb-4">
+          {page.heroTitle}
+        </h1>
+        {page.heroSubtitle && (
+          <p class="text-[1.1rem] md:text-[1.3rem] font-light opacity-90 tracking-wide max-w-[800px] mx-auto">
+            {page.heroSubtitle}
+          </p>
+        )}
+      </div>
+    </section>
+
+    <!-- Main Content Section -->
+    {page.mainContent && (
+      <section class="py-16 md:py-24 bg-white">
+        <div class="max-w-[1100px] mx-auto px-6 md:px-10">
+          
+          {page.mainContent.layout === 'image-left' ? (
+            <div class="flex flex-col md:flex-row gap-12 items-center">
+              {page.mainContent.image && (
+                <div class="w-full md:w-1/2">
+                  <img 
+                    src={page.mainContent.image} 
+                    alt={page.mainContent.title}
+                    class="w-full rounded-[20px] shadow-lg object-cover h-[350px]"
+                  />
+                </div>
+              )}
+              <div class={`w-full ${page.mainContent.image ? 'md:w-1/2' : ''}`}>
+                {page.mainContent.badge && (
+                  <span 
+                    class={`inline-block px-6 py-2 rounded-full font-bold text-[0.8rem] uppercase tracking-[2px] mb-6 ${themeBadgeText}`}
+                    style={`background-color: ${themeColor}`}
+                  >
+                    {page.mainContent.badge}
+                  </span>
+                )}
+                <h2 class="text-[2.2rem] md:text-[3rem] font-bold text-[#0047ab] leading-tight mb-6">
+                  {page.mainContent.title}
+                </h2>
+                <p class="text-[1.1rem] leading-[1.8] text-[#555] whitespace-pre-line">
+                  {page.mainContent.text}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div class="text-center max-w-[900px] mx-auto">
+              {page.mainContent.badge && (
+                <span 
+                  class={`inline-block px-6 py-2 rounded-full font-bold text-[0.8rem] uppercase tracking-[2px] mb-6 ${themeBadgeText}`}
+                  style={`background-color: ${themeColor}`}
+                >
+                  {page.mainContent.badge}
+                </span>
+              )}
+              <h2 class="text-[2.2rem] md:text-[3rem] font-bold text-[#0047ab] leading-tight mb-8">
+                {page.mainContent.title}
+              </h2>
+              <p class="text-[1.1rem] leading-[1.8] text-[#555] whitespace-pre-line">
+                {page.mainContent.text}
+              </p>
+            </div>
+          )}
+
+        </div>
+      </section>
+    )}
+
+    <!-- Cards Section -->
+    {page.cardsSection && (
+      <section class="py-16 bg-[#fcfcfc]">
+        <div class="max-w-[1100px] mx-auto px-6 md:px-10">
+          
+          <div class="text-center mb-16">
+            <h2 class="text-[2rem] md:text-[2.5rem] font-bold text-[#0047ab] mb-4">
+              {page.cardsSection.title}
+            </h2>
+            {page.cardsSection.subtitle && (
+              <div class="inline-block relative">
+                <p class="text-[1.1rem] text-[#666]">{page.cardsSection.subtitle}</p>
+                <div class="absolute -bottom-3 left-1/2 -translate-x-1/2 w-12 h-1 bg-[#ffc107] rounded-full"></div>
+              </div>
+            )}
+          </div>
+
+          {page.cardsSection.layout === 'stacked' ? (
+            <div class="space-y-6 max-w-[900px] mx-auto">
+              {page.cardsSection.cards.map((card) => (
+                <div class="bg-white rounded-2xl p-8 shadow-[0_5px_20px_rgba(0,0,0,0.05)] flex gap-6 items-start">
+                  {card.icon && (
+                    <div class="w-16 h-16 shrink-0 rounded-full bg-[#0047ab] flex items-center justify-center text-3xl shadow-md border-4 border-white">
+                      {card.icon}
+                    </div>
+                  )}
+                  <div>
+                    <h3 class="text-[1.4rem] font-bold text-[#0047ab] mb-3">{card.title}</h3>
+                    <p class="text-[#555] leading-[1.7]">{card.text}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+              {page.cardsSection.cards.map((card) => (
+                <div class="bg-white rounded-[24px] p-10 shadow-[0_5px_25px_rgba(0,0,0,0.04)] border border-gray-100 hover:-translate-y-2 transition-transform duration-300 group">
+                  {card.icon && (
+                    <div class="text-5xl mb-6 group-hover:scale-110 transition-transform duration-300">
+                      {card.icon}
+                    </div>
+                  )}
+                  <h3 class="text-[1.5rem] font-bold text-[#0047ab] mb-4">{card.title}</h3>
+                  <p class="text-[#555] leading-[1.7]">{card.text}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+        </div>
+      </section>
+    )}
+
+    <!-- Gallery Section -->
+    {page.gallery && (
+      <section class="py-12 bg-[#fcfcfc]">
+        <div class="max-w-[1100px] mx-auto px-6 md:px-10">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {page.gallery.map((item) => (
+              <div class="relative group overflow-hidden rounded-2xl h-[250px] shadow-sm">
+                <img 
+                  src={item.image} 
+                  alt={item.title || 'Gallery image'}
+                  class="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                />
+                {item.title && (
+                  <div class="absolute inset-0 bg-gradient-to-t from-[#002366]/90 via-[#002366]/20 to-transparent flex flex-col justify-end p-8 text-white translate-y-4 group-hover:translate-y-0 transition-transform duration-500">
+                    <h3 class="text-[1.3rem] font-bold mb-2">{item.title}</h3>
+                    <p class="text-[0.9rem] text-white/80 leading-relaxed">{item.text}</p>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    )}
+
+    <!-- Bottom Section -->
+    {page.bottomSection && (
+      page.bottomSection.layout === 'image-left' ? (
+        <section class="py-16 md:py-24 bg-white">
+          <div class="max-w-[1100px] mx-auto px-6 md:px-10">
+            <div class="flex flex-col md:flex-row gap-12 items-center">
+              {page.bottomSection.image && (
+                <div class="w-full md:w-1/2">
+                  <img 
+                    src={page.bottomSection.image} 
+                    alt={page.bottomSection.title}
+                    class="w-full rounded-[20px] shadow-lg object-cover h-[350px]"
+                  />
+                </div>
+              )}
+              <div class="w-full md:w-1/2">
+                {page.bottomSection.badge && (
+                  <span 
+                    class={`inline-block px-6 py-2 rounded-full font-bold text-[0.8rem] uppercase tracking-[2px] mb-6 ${page.bottomSection.badgeTextClass || 'text-white'}`}
+                    style={`background-color: ${page.bottomSection.badgeColor || themeColor}`}
+                  >
+                    {page.bottomSection.badge}
+                  </span>
+                )}
+                <h2 class="text-[2.2rem] md:text-[2.8rem] font-bold text-[#0047ab] leading-tight mb-6">
+                  {page.bottomSection.title}
+                </h2>
+                <p class="text-[1.1rem] leading-[1.8] text-[#555] whitespace-pre-line">
+                  {page.bottomSection.text}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section 
+          class="py-20 text-white text-center px-6"
+          style={`background-color: ${themeColor}`}
+        >
+          <div class="max-w-[800px] mx-auto">
+            <p class="text-[1.8rem] md:text-[2.2rem] font-medium leading-relaxed italic mb-8">
+              {page.bottomSection.quoteText}
+            </p>
+            <p class="text-[1.2rem] font-bold">
+              — {page.bottomSection.quoteAuthor}
+            </p>
+          </div>
+        </section>
+      )
+    )}
+  </main>
+
+  <Footer
+    description={globalData?.descripcion_footer}
+    links={links.length > 0 ? links : undefined}
+    phone={contacto?.phone}
+    email={contacto?.email}
+    address={contacto?.address}
+    socialLinks={socialLinks.length > 0 ? socialLinks : undefined}
+  />
+</Layout>
